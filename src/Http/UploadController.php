@@ -2,10 +2,10 @@
 
 namespace Doppar\Ripple\Http;
 
+use Doppar\Faultline\JsonErrorRenderer;
 use Doppar\Ripple\FileUpload\FileUploadService;
 use Doppar\Ripple\Support\Config;
 use Doppar\Ripple\Support\UploadLimits;
-use Doppar\Faultline\JsonErrorRenderer;
 use Phaseolies\Http\Request;
 use Phaseolies\Http\Response;
 use Phaseolies\Http\Response\JsonResponse;
