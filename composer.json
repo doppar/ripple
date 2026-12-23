@@ -61,6 +61,11 @@
     "extra": {
         "branch-alias": {
             "dev-main": "4.x-dev"
+        },
+        "doppar": {
+            "launchers": [
+                "Doppar\\Ripple\\RippleLauncher"
+            ]
         }
     },
     "config": {
