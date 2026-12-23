@@ -1,5 +1,13 @@
 # Release Notes
 
+## v4.0.2 - 2026-12-23
+
+### What's Changed
+
+* Feat/package discovery by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/ripple/pull/15
+
+**Full Changelog**: https://github.com/doppar/ripple/compare/v4.0.1...v4.0.2
+
 ## v4.0.0 - 2026-10-31
 
 ### What's Changed
@@ -7,7 +15,7 @@
 * fix: patch correctness, request ordering, event delivery, query-string history and docs drift by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/ripple/pull/1
 * Enhance data binding and validation handling by [@xentixar](https://github.com/xentixar) in https://github.com/doppar/ripple/pull/2
 * Introduce `ripple` helper function for simplified component mounting by [@xentixar](https://github.com/xentixar) in https://github.com/doppar/ripple/pull/3
-* feat: introduce ripple_scripts() to replace \Doppar\Ripple\Facade\Ripple::scripts() by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/ripple/pull/4
+* feat: introduce ripple_scripts() to replace \\Doppar\\Ripple\\Facade\\Ripple::scripts() by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/ripple/pull/4
 * Fix bind and validation timing, add ripple:submit, and show a progress bar on soft navigation by [@xentixar](https://github.com/xentixar) in https://github.com/doppar/ripple/pull/5
 * Document src with Doppar-style PHPDoc blocks by [@abdulmajidcse](https://github.com/abdulmajidcse) in https://github.com/doppar/ripple/pull/6
 * readme update by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/ripple/pull/7
