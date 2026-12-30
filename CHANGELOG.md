@@ -1,5 +1,13 @@
 # Release Notes
 
+## v4.1.0 - 2026-12-30
+
+### What's Changed
+
+* Render once per update and bind to array keys by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/ripple/pull/16
+
+**Full Changelog**: https://github.com/doppar/ripple/compare/v4.0.2...v4.1.0
+
 ## v4.0.2 - 2026-12-23
 
 ### What's Changed
