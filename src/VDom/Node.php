@@ -41,4 +41,44 @@ final class Node
     {
         return ! $this->isText();
     }
+
+    /**
+     * Determine if the node is the root of a mounted component.
+     *
+     * @return bool
+     */
+    public function isComponent(): bool
+    {
+        return isset($this->attrs['data-ripple-id']);
+    }
+
+    /**
+     * Determine if both nodes are roots of the same component.
+     *
+     * @param self $node
+     * @return bool
+     */
+    public function isSameComponent(self $node): bool
+    {
+        return $this->isComponent()
+            && $node->isComponent()
+            && $this->key === $node->key
+            && ($this->attrs['data-ripple-name'] ?? null) === ($node->attrs['data-ripple-name'] ?? null);
+    }
+
+    /**
+     * Copy the tree with every nested component reduced to its name and key.
+     *
+     * @return self
+     */
+    public function withoutComponentContents(): self
+    {
+        if ($this->isComponent()) {
+            return new self($this->type, ['data-ripple-name' => $this->attrs['data-ripple-name'] ?? null], key: $this->key);
+        }
+
+        $children = array_map(static fn (self $child) => $child->withoutComponentContents(), $this->children);
+
+        return new self($this->type, $this->attrs, $children, $this->text, $this->key);
+    }
 }

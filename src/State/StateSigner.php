@@ -181,6 +181,20 @@ final class StateSigner
     }
 
     /**
+     * Compute the version of the markup a component shows in the browser.
+     *
+     * @param string $html
+     * @param string $componentId
+     * @return string
+     */
+    public function version(string $html, string $componentId): string
+    {
+        $markupKey = hash_hmac('sha256', 'ripple-markup', $this->key);
+
+        return hash_hmac('sha256', $componentId . "\0" . $html, $markupKey);
+    }
+
+    /**
      * Compute an MD5 fingerprint of the normalized state.
      *
      * @param array<string, mixed> $state
@@ -231,15 +245,17 @@ final class StateSigner
     }
 
     /**
-     * Sort the state by key so encoding is deterministic.
+     * Sort the state by key at every depth so encoding is deterministic.
      *
-     * @param array<string, mixed> $state
-     * @return array<string, mixed>
+     * @param array<array-key, mixed> $state
+     * @return array<array-key, mixed>
      */
     private function normalize(array $state): array
     {
-        ksort($state);
+        if (! array_is_list($state)) {
+            ksort($state, array_all($state, static fn (mixed $value, int|string $key) => is_int($key)) ? SORT_NUMERIC : SORT_STRING);
+        }
 
-        return $state;
+        return array_map(fn (mixed $value) => is_array($value) ? $this->normalize($value) : $value, $state);
     }
 }

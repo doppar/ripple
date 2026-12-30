@@ -299,4 +299,50 @@ final class FileUploadServiceTest extends TestCase
 
         @unlink($tmp);
     }
+
+    public function test_original_name_is_stored_without_characters_windows_rejects(): void
+    {
+        $service = new FileUploadService();
+        $id = $this->storeNamed($service, 'photo 10:30 "final"?.txt');
+
+        $moved = $service->moveToPermanent($id, 'ripple/permanent/placeholder.bin', useOriginalName: true);
+
+        $this->assertSame('ripple/permanent/photo 10-30 -final--.txt', $moved);
+        $this->assertFileExists(storage_path('app/' . $moved));
+    }
+
+    public function test_failed_move_returns_null_and_keeps_the_upload(): void
+    {
+        $service = new FileUploadService();
+        $id = $this->storeNamed($service, 'note.txt');
+        mkdir(storage_path('app/ripple/permanent/taken'), 0775, true);
+
+        $this->assertNull($service->moveToPermanent($id, 'ripple/permanent/taken'));
+        $this->assertNotNull($service->getTemporaryAbsolutePath($id));
+    }
+
+    private function storeNamed(FileUploadService $service, string $name): string
+    {
+        $tmp = storage_path('app/source.txt');
+        if (! is_dir(dirname($tmp))) {
+            mkdir(dirname($tmp), 0775, true);
+        }
+        file_put_contents($tmp, 'x');
+
+        return $service->storeTemporary(new class ($tmp, $name) {
+            public function __construct(private string $path, private string $name)
+            {
+            }
+
+            public function getClientOriginalName(): string
+            {
+                return $this->name;
+            }
+
+            public function getRealPath(): string
+            {
+                return $this->path;
+            }
+        }, 'comp-1');
+    }
 }

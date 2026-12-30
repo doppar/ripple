@@ -103,6 +103,7 @@ final class UpdateController
             'er' => $json['er'] ?? $request->input('er'),
             'm' => $json['m'] ?? $request->input('m'),
             'ev' => $json['ev'] ?? $request->input('ev'),
+            'b' => $json['b'] ?? $request->input('b'),
         ];
     }
 

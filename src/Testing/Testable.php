@@ -48,6 +48,13 @@ final class Testable
     private string $signature = '';
 
     /**
+     * The version of the markup shown now.
+     *
+     * @var string
+     */
+    private string $version = '';
+
+    /**
      * The most recently rendered component HTML.
      *
      * @var string
@@ -141,6 +148,7 @@ final class Testable
         $this->state = $state;
         $this->fingerprint = (string) ($result['f'] ?? '');
         $this->signature = (string) ($result['x'] ?? '');
+        $this->version = (string) ($result['b'] ?? '');
         $this->html = is_string($result['h'] ?? null)
             ? $result['h']
             : $this->manager->html($this->instance());
@@ -321,6 +329,7 @@ final class Testable
             's' => $this->state,
             'f' => $this->fingerprint,
             'x' => $this->signature,
+            'b' => $this->version,
         ], $extra);
 
         if ($this->errors !== []) {
@@ -364,6 +373,10 @@ final class Testable
             $this->fingerprint = $this->manager->signer()->fingerprint($this->state);
         }
 
+        if (isset($response['b']) && is_string($response['b'])) {
+            $this->version = $response['b'];
+        }
+
         if (array_key_exists('e', $response) && is_array($response['e'])) {
             /** @var array<string, list<string>> $errors */
             $errors = $response['e'];
@@ -393,6 +406,7 @@ final class Testable
         $this->id = $this->attr($wrapped, 'data-ripple-id');
         $this->fingerprint = $this->attr($wrapped, 'data-ripple-f');
         $this->signature = $this->attr($wrapped, 'data-ripple-x');
+        $this->version = $this->attr($wrapped, 'data-ripple-b');
 
         $stateJson = htmlspecialchars_decode($this->attr($wrapped, 'data-ripple-state'), ENT_QUOTES);
         $decoded = json_decode($stateJson, true);

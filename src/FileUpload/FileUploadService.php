@@ -186,7 +186,7 @@ final class FileUploadService
             if ($safe === null) {
                 throw new \InvalidArgumentException('Invalid upload filename.');
             }
-            $destinationPath = rtrim(dirname($destinationPath), '/') . '/' . $safe;
+            $destinationPath = rtrim(dirname($destinationPath), '/') . '/' . $this->portableFilename($safe);
         }
 
         $destinationPath = ltrim(str_replace('\\', '/', $destinationPath), '/');
@@ -199,7 +199,9 @@ final class FileUploadService
         if (! is_dir($dir)) {
             mkdir($dir, 0775, true);
         }
-        rename($source, $dest);
+        if (! @rename($source, $dest)) {
+            return null;
+        }
         $this->deleteMeta($identifier);
 
         return $destinationPath;
@@ -425,5 +427,16 @@ final class FileUploadService
         }
 
         return $base;
+    }
+
+    /**
+     * Replace the characters that Windows does not allow in a filename.
+     *
+     * @param string $name
+     * @return string
+     */
+    private function portableFilename(string $name): string
+    {
+        return preg_replace('/[<>:"|?*\x00-\x1F]/', '-', $name) ?? $name;
     }
 }
