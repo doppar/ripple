@@ -1,4 +1,4 @@
-import { findAttr, parseCall, payloadFrom, rootOf, submitAction } from './dom.js';
+import { controlValue, findAttr, parseCall, payloadFrom, rootOf, submitAction } from './dom.js';
 import { enqueue, send } from './http.js';
 import { confirmAction } from './confirm.js';
 import { startLoading } from './loading.js';
@@ -17,12 +17,8 @@ function boundValues(root) {
     if (rootOf(el) !== root) return;
     const attr = findAttr(el, 'ripple:bind');
     if (!attr || el.type === 'file') return;
-    if (el.type === 'radio' && !el.checked) return;
-    if (el.type === 'checkbox') {
-      m[attr.value] = el.checked;
-      return;
-    }
-    m[attr.value] = el.value;
+    const value = controlValue(el);
+    if (value !== undefined) m[attr.value] = value;
   });
   return m;
 }

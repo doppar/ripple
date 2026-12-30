@@ -33,6 +33,20 @@ final class DiffEngine
     }
 
     /**
+     * Replace the whole tree without comparing it to an old one.
+     *
+     * @param Node $new
+     * @return Patch
+     */
+    public function replace(Node $new): Patch
+    {
+        $patch = new Patch();
+        $patch->add(new Op(Op::REPLACE, '', ['html' => $this->toHtml($new)]));
+
+        return $patch;
+    }
+
+    /**
      * Compare two nodes recursively and append the resulting operations to the patch.
      *
      * @param ?Node $old
@@ -79,6 +93,14 @@ final class DiffEngine
 
         if ($old->type !== $new->type) {
             $patch->add(new Op(Op::REPLACE, $path, ['html' => $this->toHtml($new)]));
+
+            return;
+        }
+
+        if ($old->isComponent() || $new->isComponent()) {
+            if (! $old->isSameComponent($new)) {
+                $patch->add(new Op(Op::REPLACE, $path, ['html' => $this->toHtml($new)]));
+            }
 
             return;
         }
@@ -437,7 +459,9 @@ final class DiffEngine
             return '#text';
         }
 
-        return $node->key !== null ? $node->type . '#' . $node->key : $node->type;
+        $type = $node->isComponent() ? $node->type . '@' . ($node->attrs['data-ripple-name'] ?? '') : $node->type;
+
+        return $node->key !== null ? $type . '#' . $node->key : $type;
     }
 
     /**

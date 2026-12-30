@@ -1,4 +1,4 @@
-import { findAttr, parseModifiers, payloadFrom, rootOf } from './dom.js';
+import { controlValue, findAttr, parseModifiers, payloadFrom, rootOf } from './dom.js';
 import { enqueue, isBusy, send } from './http.js';
 import { hydrateBoundFields } from './hydrate.js';
 import { startLoading, stopLoading } from './loading.js';
@@ -11,12 +11,6 @@ function debounce(fn, wait) {
     clearTimeout(t);
     t = setTimeout(() => fn(...args), wait);
   };
-}
-
-function inputValue(el) {
-  if (el.type === 'checkbox') return el.checked;
-  if (el.type === 'radio') return el.checked ? el.value : undefined;
-  return el.value;
 }
 
 async function updateProp(root, property, value, { silent = true } = {}) {
@@ -63,14 +57,15 @@ export function bindModels(root) {
 
   root.addEventListener('input', (e) => {
     const el = e.target;
+    if (rootOf(el) !== root) return;
     const attr = findAttr(el, 'ripple:bind');
     if (!attr || el.type === 'file') return;
     const mods = parseModifiers(attr.name);
     if (!mods.live && mods.debounce == null) return;
     const property = attr.value;
-    const value = inputValue(el);
+    const value = controlValue(el);
     if (!el._rippleHandler) {
-      let handler = (v) => updateProp(rootOf(el) || root, property, v);
+      let handler = (v) => updateProp(root, property, v);
       if (mods.debounce != null) handler = debounce(handler, mods.debounce);
       el._rippleHandler = handler;
     }
@@ -79,21 +74,21 @@ export function bindModels(root) {
 
   root.addEventListener('change', (e) => {
     const el = e.target;
+    if (rootOf(el) !== root) return;
     const attr = findAttr(el, 'ripple:bind');
     if (!attr) return;
     const property = attr.value;
     const mods = parseModifiers(attr.name);
-    const mount = rootOf(el) || root;
 
     if (el.type === 'file') {
-      if (el.files?.length) uploadFiles(mount, property, el.files, el.multiple);
+      if (el.files?.length) uploadFiles(root, property, el.files, el.multiple);
       return;
     }
 
     if (!mods.lazy || mods.live || mods.debounce != null) return;
 
-    const value = inputValue(el);
-    if (el.type === 'radio' && !el.checked) return;
-    updateProp(mount, property, value);
+    const value = controlValue(el);
+    if (value === undefined) return;
+    updateProp(root, property, value);
   });
 }

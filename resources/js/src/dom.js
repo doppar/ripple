@@ -47,10 +47,41 @@ export function payloadFrom(root, extras = {}) {
     s: state,
     f: root.getAttribute('data-ripple-f') || undefined,
     x: root.getAttribute('data-ripple-x') || undefined,
+    b: root.getAttribute('data-ripple-b') || undefined,
     ...(er && typeof er === 'object' && Object.keys(er).length ? { er } : {}),
     ...(Object.keys(m).length ? { m } : {}),
     ...extras,
   };
+}
+
+/** The value a bound control sends to the server; undefined for a radio that is not chosen. */
+export function controlValue(el) {
+  if (el.type === 'checkbox') return el.checked;
+  if (el.type === 'radio') return el.checked ? el.value : undefined;
+  return el.value;
+}
+
+/**
+ * Read a property, or one key inside it ("form.title"), from the component state.
+ * A key missing inside an existing property reads as null.
+ *
+ * @returns {{ found: boolean, value: unknown }}
+ */
+export function stateAt(state, path) {
+  const [property, ...keys] = path.split('.');
+  if (!Object.prototype.hasOwnProperty.call(state, property)) return { found: false, value: undefined };
+
+  let value = state[property];
+  for (const key of keys) {
+    const known =
+      value !== null &&
+      typeof value === 'object' &&
+      Object.prototype.hasOwnProperty.call(value, key) &&
+      !(Array.isArray(value) && key === 'length');
+    value = known ? value[key] : null;
+  }
+
+  return { found: true, value };
 }
 
 /**
@@ -65,12 +96,12 @@ function deferredModels(root, state) {
     if (!attr || el.type === 'file') return;
     const mods = parseModifiers(attr.name);
     if (mods.live || mods.lazy || mods.debounce != null) return;
-    if (el.type === 'radio' && !el.checked) return;
 
-    const property = attr.value;
-    const value = el.type === 'checkbox' ? el.checked : el.value;
-    if (Object.prototype.hasOwnProperty.call(state, property) && state[property] === value) return;
-    m[property] = value;
+    const value = controlValue(el);
+    if (value === undefined) return;
+    const current = stateAt(state, attr.value);
+    if (current.found && current.value === value) return;
+    m[attr.value] = value;
   });
   return m;
 }

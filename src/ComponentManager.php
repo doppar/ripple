@@ -10,10 +10,12 @@ use Doppar\Ripple\Exceptions\InvalidSignatureException;
 use Doppar\Ripple\Exceptions\RedirectException;
 use Doppar\Ripple\Exceptions\ValidationException;
 use Doppar\Ripple\State\ComponentHydrator;
+use Doppar\Ripple\State\SnapshotStore;
 use Doppar\Ripple\State\StateSigner;
 use Doppar\Ripple\Support\Config;
 use Doppar\Ripple\Testing\Testable;
 use Doppar\Ripple\VDom\HtmlParser;
+use Doppar\Ripple\VDom\Node;
 use Phaseolies\Http\Response;
 use ReflectionClass;
 
@@ -41,21 +43,31 @@ final class ComponentManager
     private StateSigner $signer;
 
     /**
+     * The store holding the markup each browser shows.
+     *
+     * @var SnapshotStore
+     */
+    private SnapshotStore $snapshots;
+
+    /**
      * Create a new component manager instance.
      *
      * @param HtmlParser $parser
      * @param DiffEngine $diff
      * @param ?StateSigner $signer
      * @param ?ComponentHydrator $hydrator
+     * @param ?SnapshotStore $snapshots
      */
     public function __construct(
         private readonly HtmlParser $parser = new HtmlParser(),
         private readonly DiffEngine $diff = new DiffEngine(),
         ?StateSigner $signer = null,
         ?ComponentHydrator $hydrator = null,
+        ?SnapshotStore $snapshots = null,
     ) {
         $this->signer = $signer ?? StateSigner::fromConfig();
         $this->hydrator = $hydrator ?? new ComponentHydrator($this->signer);
+        $this->snapshots = $snapshots ?? new SnapshotStore();
     }
 
     /**
@@ -92,13 +104,13 @@ final class ComponentManager
 
         $instance = $this->hydrator->mount($class, $params);
         $html = $this->renderHtml($instance);
-        $this->parser->parse($html);
+        $version = $this->version($instance, $html, $this->parser->parse($html));
         $state = $instance->getState();
         $id = $instance->getId();
         $fingerprint = $this->signer->fingerprint($state);
         $signature = $this->signer->sign($state, $id, $instance::class);
 
-        return $this->wrap($html, $id, $instance::class, $state, $fingerprint, $signature, $instance->getEventListeners());
+        return $this->wrap($html, $id, $instance::class, $state, $fingerprint, $signature, $version, $instance->getEventListeners());
     }
 
     /**
@@ -127,7 +139,7 @@ final class ComponentManager
      *
      * @param array{
      *   i?: string, n?: string, a?: ?string, g?: array, s?: array,
-     *   t?: string, p?: string, v?: mixed, f?: string, x?: string, er?: array, ev?: string, m?: array
+     *   t?: string, p?: string, v?: mixed, f?: string, x?: string, er?: array, ev?: string, m?: array, b?: string
      * } $payload
      * @return array<string, mixed>
      */
@@ -157,17 +169,10 @@ final class ComponentManager
             $er = $payload['er'];
             $instance->setErrorBag($er);
         }
-        $flushedModels = false;
-        if ($type !== 'u') {
-            $flushedModels = $this->syncClientModels($instance, $payload['m'] ?? null, false);
-        }
 
-        $oldHtml = $this->renderHtml($instance);
-        $oldTree = $this->parser->parse($oldHtml);
-
-        if ($flushedModels) {
-            $instance->setErrorBag([]);
-        }
+        $base = is_string($payload['b'] ?? null) ? $payload['b'] : '';
+        $shown = $this->shownMarkup($instance, $base);
+        $status = ['ok' => true];
 
         try {
             if ($type === 'u') {
@@ -178,6 +183,10 @@ final class ComponentManager
                 $this->syncClientModels($instance, $payload['m'] ?? null, false);
                 $instance->updateProperty($property, $payload['v'] ?? null);
             } else {
+                if ($this->syncClientModels($instance, $payload['m'] ?? null, false)) {
+                    $instance->setErrorBag([]);
+                }
+
                 $action = $payload['a'] ?? null;
                 $args = is_array($payload['g'] ?? null) ? $payload['g'] : [];
                 $event = $payload['ev'] ?? null;
@@ -187,16 +196,10 @@ final class ComponentManager
                     is_string($event) && $event !== '' ? $event : null,
                 );
             }
+            $instance->dehydrateForResponse();
         } catch (ValidationException $e) {
             $instance->setErrorBag($e->errors());
-            $newState = $instance->getState();
-            $newHtml = $this->renderHtml($instance);
-            $patch = $this->diff->diff($oldTree, $this->parser->parse($newHtml));
-
-            return $this->successPayload($instance, $id, $name, $patch->toArray(), $newState, [
-                'ok' => false,
-                'e' => $e->errors(),
-            ]);
+            $status = ['ok' => false, 'e' => $e->errors()];
         } catch (RedirectException $e) {
             return [
                 'ok' => true,
@@ -208,12 +211,24 @@ final class ComponentManager
             ];
         }
 
-        $instance->dehydrateForResponse();
         $newState = $instance->getState();
         $newHtml = $this->renderHtml($instance);
-        $patch = $this->diff->diff($oldTree, $this->parser->parse($newHtml));
+        $newTree = $this->parser->parse($newHtml);
+        $version = $this->version($instance, $newHtml, $newTree);
+        $patch = $shown === null
+            ? $this->diff->replace($newTree)
+            : $this->diff->diff($this->parser->parse($shown), $newTree);
 
-        $response = $this->successPayload($instance, $id, $name, $patch->toArray(), $newState, ['ok' => true]);
+        if ($version !== $base) {
+            $this->snapshots->forget($base);
+        }
+        $this->snapshots->put($version, $newHtml);
+
+        $response = $this->successPayload($instance, $id, $name, $patch->toArray(), $newState, [...$status, 'b' => $version]);
+
+        if (! $status['ok']) {
+            return $response;
+        }
 
         $events = $instance->getDispatchedEvents();
         $browser = $instance->getBrowserEvents();
@@ -273,7 +288,7 @@ final class ComponentManager
         $state = $instance->getState();
         $cid = $instance->getId();
         $html = $this->renderHtml($instance);
-        $this->parser->parse($html);
+        $version = $this->version($instance, $html, $this->parser->parse($html));
 
         return [
             'ok' => true,
@@ -283,6 +298,7 @@ final class ComponentManager
             's' => $state,
             'f' => $this->signer->fingerprint($state),
             'x' => $this->signer->sign($state, $cid, $instance::class),
+            'b' => $version,
             'el' => $instance->getEventListeners(),
         ];
     }
@@ -344,7 +360,7 @@ final class ComponentManager
      */
     public function scripts(): string
     {
-        $src = '/vendor/ripple/ripple.min.js';
+        $src = '/vendor/ripple/ripple.min.js?v=' . (@filemtime(__DIR__ . '/../resources/dist/ripple.min.js') ?: 0);
         $h = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $csrf = function_exists('csrf_token') ? (string) (csrf_token() ?? '') : '';
         $csrfMeta = $csrf !== ''
@@ -365,7 +381,7 @@ final class ComponentManager
             . '<meta name="ripple-debounce" content="' . $h((string) max(0, $debounce)) . '">'
             . '<meta name="ripple-navigate-progress" content="' . ($showProgress ? '1' : '0') . '">'
             . '<meta name="ripple-navigate-progress-color" content="' . $h($progressColor) . '">'
-            . '<script src="' . $src . '" defer></script>';
+            . '<script src="' . $h($src) . '" defer></script>';
     }
 
     /**
@@ -389,6 +405,47 @@ final class ComponentManager
     public function signState(array $state, string $id, string $component): string
     {
         return $this->signer->sign($state, $id, $this->resolveClass($component));
+    }
+
+    /**
+     * Get the markup the browser shows now, or null when it can no longer be known.
+     *
+     * @param Component $instance
+     * @param string $version
+     * @return ?string
+     */
+    private function shownMarkup(Component $instance, string $version): ?string
+    {
+        $stored = $this->snapshots->get($version);
+
+        if ($stored !== null) {
+            return $stored;
+        }
+
+        $html = $this->renderHtml(clone $instance);
+
+        if ($version === '' || hash_equals($this->version($instance, $html, $this->parser->parse($html)), $version)) {
+            return $html;
+        }
+
+        return null;
+    }
+
+    /**
+     * Get the version of a component's markup, leaving out what nested components show.
+     *
+     * @param Component $instance
+     * @param string $html
+     * @param Node $tree
+     * @return string
+     */
+    private function version(Component $instance, string $html, Node $tree): string
+    {
+        $markup = str_contains($html, 'data-ripple-id=')
+            ? $this->diff->toHtml($tree->withoutComponentContents())
+            : $html;
+
+        return $this->signer->version($markup, $instance->getId());
     }
 
     /**
@@ -610,6 +667,7 @@ final class ComponentManager
      * @param array<string, mixed> $state
      * @param string $fingerprint
      * @param string $signature
+     * @param string $version
      * @param array<string, list<string>> $eventListeners
      * @return string
      */
@@ -620,15 +678,17 @@ final class ComponentManager
         array $state,
         string $fingerprint,
         string $signature,
+        string $version,
         array $eventListeners,
     ): string {
         return sprintf(
-            '<div data-ripple data-ripple-id="%s" data-ripple-name="%s" data-ripple-state="%s" data-ripple-f="%s" data-ripple-x="%s" data-ripple-el="%s">%s</div>',
+            '<div data-ripple data-ripple-id="%s" data-ripple-name="%s" data-ripple-state="%s" data-ripple-f="%s" data-ripple-x="%s" data-ripple-b="%s" data-ripple-el="%s">%s</div>',
             htmlspecialchars($id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
             htmlspecialchars($name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
             htmlspecialchars(json_encode($state, JSON_THROW_ON_ERROR), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
             htmlspecialchars($fingerprint, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
             htmlspecialchars($signature, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+            $version,
             htmlspecialchars(json_encode($eventListeners, JSON_THROW_ON_ERROR), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
             $html,
         );

@@ -9,6 +9,7 @@ use Doppar\Ripple\Attributes\On;
 use Doppar\Ripple\Attributes\QueryString;
 use Doppar\Ripple\Exceptions\RedirectException;
 use Doppar\Ripple\Exceptions\ValidationException;
+use Doppar\Ripple\State\StatePath;
 use Phaseolies\Http\Validation\Bind;
 use Phaseolies\Support\Validation\Sanitizer;
 use ReflectionClass;
@@ -318,6 +319,8 @@ abstract class Component
     /**
      * Apply a client value without running validateOnly (used when flushing a form before an action).
      *
+     * A dotted path such as "form.title" writes one key of an array property.
+     *
      * @param string $property
      * @param mixed $value
      * @param bool $resetValidation Property updates keep existing errors. Actions clear the field.
@@ -325,29 +328,32 @@ abstract class Component
      */
     public function syncProperty(string $property, mixed $value, bool $resetValidation = true): void
     {
-        if (! property_exists($this, $property)) {
+        $root = StatePath::root($property);
+
+        if (! property_exists($this, $root)) {
             throw new \InvalidArgumentException("Property [{$property}] does not exist on " . static::class);
         }
         // Only public state is writable. Protected/private properties hold Ripple's own bookkeeping
         // (locked, tracked, eventListeners, …) and the component's internals.
-        if (! in_array($property, $this->tracked, true)) {
+        if (! in_array($root, $this->tracked, true)) {
             throw new \InvalidArgumentException("Property [{$property}] cannot be updated from the client.");
         }
-        if (in_array($property, $this->hidden, true) || in_array($property, $this->computed, true)) {
+        if (in_array($root, $this->hidden, true) || in_array($root, $this->computed, true)) {
             throw new \InvalidArgumentException("Property [{$property}] cannot be updated from the client.");
         }
-        if (in_array($property, $this->locked, true)) {
+        if (in_array($root, $this->locked, true)) {
             throw new \InvalidArgumentException("Property [{$property}] is locked.");
         }
 
+        $ref = new ReflectionProperty($this, $root);
+        $this->incomingValue($ref, $property, $value);
         $this->updating($property, $value);
 
         if ($resetValidation) {
             $this->resetValidation($property);
         }
 
-        $ref = new ReflectionProperty($this, $property);
-        $ref->setValue($this, $this->castIncoming($ref, $value));
+        $ref->setValue($this, $this->incomingValue($ref, $property, $value));
         $this->updated($property);
     }
 
@@ -363,15 +369,81 @@ abstract class Component
      */
     public function isUnchanged(string $property, mixed $value): bool
     {
-        if (! property_exists($this, $property)) {
+        $root = StatePath::root($property);
+
+        if (! property_exists($this, $root)) {
             return false;
         }
 
-        $ref = new ReflectionProperty($this, $property);
+        $ref = new ReflectionProperty($this, $root);
 
-        return $ref->isPublic()
-            && $ref->isInitialized($this)
-            && $ref->getValue($this) === $this->castIncoming($ref, $value);
+        if (! $ref->isPublic() || ! $ref->isInitialized($this)) {
+            return false;
+        }
+
+        $current = $ref->getValue($this);
+
+        if (! StatePath::isNested($property)) {
+            return $current === $this->castIncoming($ref, $value);
+        }
+
+        if (! is_array($current)) {
+            return false;
+        }
+
+        $current = StatePath::get($current, StatePath::inside($property));
+
+        return $current === $this->castLike($current, $value);
+    }
+
+    /**
+     * Get the value a property holds once a client value is written to the path.
+     *
+     * @param ReflectionProperty $ref
+     * @param string $path
+     * @param mixed $value
+     * @return mixed
+     */
+    private function incomingValue(ReflectionProperty $ref, string $path, mixed $value): mixed
+    {
+        if (! StatePath::isNested($path)) {
+            return $this->castIncoming($ref, $value);
+        }
+
+        $current = $ref->isInitialized($this) ? $ref->getValue($this) : null;
+        $type = $ref->getType();
+        $holdsArrays = $type === null || ($type instanceof ReflectionNamedType && in_array($type->getName(), ['array', 'mixed'], true));
+
+        if (! $holdsArrays || ! is_array($current ?? [])) {
+            throw new \InvalidArgumentException("Property [{$ref->getName()}] is not an array, so [{$path}] cannot be updated.");
+        }
+
+        $inside = StatePath::inside($path);
+
+        return StatePath::set($current ?? [], $inside, $this->castLike(StatePath::get($current ?? [], $inside), $value));
+    }
+
+    /**
+     * Coerce an incoming client value to the type of the value it replaces.
+     *
+     * Array entries have no declared type, and inputs always send strings.
+     *
+     * @param mixed $current
+     * @param mixed $value
+     * @return mixed
+     */
+    private function castLike(mixed $current, mixed $value): mixed
+    {
+        if ($value === '' && ! is_string($current)) {
+            return is_array($current) ? [] : null;
+        }
+
+        return match (true) {
+            is_int($current) => filter_var($value, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? (is_numeric($value) ? (float) $value : $value),
+            is_float($current) => is_numeric($value) ? (float) $value : $value,
+            is_bool($current) => filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? $value,
+            default => $value,
+        };
     }
 
     /**
@@ -617,7 +689,15 @@ abstract class Component
 
         $this->resetValidation();
 
-        return array_intersect_key($state, $normalized);
+        $validated = array_intersect_key($state, $normalized);
+
+        foreach (array_keys($normalized) as $field) {
+            if (StatePath::isNested($field) && ! isset($normalized[StatePath::root($field)]) && StatePath::has($state, $field)) {
+                $validated = StatePath::set($validated, $field, StatePath::get($state, $field));
+            }
+        }
+
+        return $validated;
     }
 
     /**
@@ -653,47 +733,51 @@ abstract class Component
     private function runSanitizer(array $state, array $rules): array
     {
         $custom = $this->messages();
-
-        if ($custom === []) {
-            $sanitizer = new Sanitizer($state, $rules);
-            if ($sanitizer->validate()) {
-                return [];
-            }
-
-            return $sanitizer->errors()['errors'] ?? [];
-        }
-
-        // Re-run per rule so messages() keys like "email.required" map correctly.
         $errors = [];
 
-        foreach ($rules as $field => $ruleSpec) {
-            if ($ruleSpec instanceof Bind) {
-                $message = $ruleSpec->evaluate($field, $state);
-                if ($message !== null) {
-                    $errors[$field][] = $message;
+        foreach ($rules as $field => $spec) {
+            if ($custom === [] || $spec instanceof Bind) {
+                $messages = $this->failures($state, $field, $spec);
+
+                if ($messages !== []) {
+                    $errors[$field] = $messages;
                 }
 
                 continue;
             }
 
-            foreach (explode('|', $ruleSpec) as $rule) {
-                $rule = trim($rule);
-                if ($rule === '') {
-                    continue;
-                }
+            foreach (array_filter(array_map(trim(...), explode('|', $spec)), static fn (string $rule) => $rule !== '') as $rule) {
+                $messages = $this->failures($state, $field, $rule);
 
-                $probe = new Sanitizer($state, [$field => $rule]);
-                if ($probe->validate()) {
-                    continue;
+                if ($messages !== []) {
+                    $errors[$field][] = $custom[$field . '.' . explode(':', $rule, 2)[0]] ?? $messages[0];
                 }
-
-                $ruleName = explode(':', $rule, 2)[0];
-                $fallback = $probe->errors()['errors'][$field][0] ?? 'Validation failed.';
-                $errors[$field][] = $custom["{$field}.{$ruleName}"] ?? $fallback;
             }
         }
 
         return $errors;
+    }
+
+    /**
+     * Get the messages of the rules a field breaks.
+     *
+     * @param array<string, mixed> $state
+     * @param string $field
+     * @param string|Bind $spec
+     * @return list<string>
+     */
+    private function failures(array $state, string $field, string|Bind $spec): array
+    {
+        $name = StatePath::key($field);
+
+        if (StatePath::isNested($field)) {
+            $siblings = StatePath::get($state, StatePath::parent($field));
+            $state = (is_array($siblings) ? $siblings : []) + array_diff_key($state, [$name => true]);
+        }
+
+        $sanitizer = new Sanitizer($state, [$name => $spec]);
+
+        return $sanitizer->validate() ? [] : ($sanitizer->errors()['errors'][$name] ?? []);
     }
 
     /**
@@ -744,7 +828,17 @@ abstract class Component
         }
 
         foreach ($rules as $name => $rule) {
-            if ($name === $field || $rule instanceof Bind) {
+            if ($name === $field) {
+                continue;
+            }
+
+            if (StatePath::contains($field, (string) $name) || StatePath::contains((string) $name, $field)) {
+                $fields[] = (string) $name;
+
+                continue;
+            }
+
+            if ($rule instanceof Bind) {
                 continue;
             }
 
@@ -781,12 +875,24 @@ abstract class Component
                 return true;
             }
 
-            if (($name === 'different' || $name === 'same_as') && $param === $changed) {
+            if (($name === 'different' || $name === 'same_as') && $param !== null && $this->ruleTarget($owner, $param) === $changed) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Get the path of the field a rule on the given field names.
+     *
+     * @param string $owner
+     * @param string $param
+     * @return string
+     */
+    private function ruleTarget(string $owner, string $param): string
+    {
+        return StatePath::isNested($owner) ? StatePath::parent($owner) . '.' . $param : $param;
     }
 
     /**
@@ -802,7 +908,12 @@ abstract class Component
 
             return;
         }
-        unset($this->errorBag[$field]);
+
+        foreach (array_keys($this->errorBag) as $name) {
+            if ($name === $field || StatePath::contains($field, (string) $name)) {
+                unset($this->errorBag[$name]);
+            }
+        }
     }
 
     /**

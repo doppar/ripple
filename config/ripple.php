@@ -109,10 +109,18 @@ return [
     |                   .debounce.N is set. Emitted as
     |                   <meta name="ripple-debounce"> for the client runtime.
     |
+    | snapshots: Keep the markup each browser shows in the application cache,
+    |            so an update renders the component once instead of twice.
+    |            Without a stored copy, Ripple renders the old markup again.
+    |
+    | snapshot_ttl: Seconds an unused copy is kept.
+    |
     */
 
     'performance' => [
         'debounce_default' => env('RIPPLE_DEBOUNCE_DEFAULT', 150),
+        'snapshots' => env('RIPPLE_SNAPSHOTS', true),
+        'snapshot_ttl' => env('RIPPLE_SNAPSHOT_TTL', 3600),
     ],
 
     /*

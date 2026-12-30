@@ -1,4 +1,4 @@
-import { findAttr, rootOf } from './dom.js';
+import { findAttr, rootOf, stateAt } from './dom.js';
 
 /**
  * Fill ripple:bind controls from data-ripple-state.
@@ -17,10 +17,9 @@ export function hydrateBoundFields(root) {
     if (el === active) return;
     const attr = findAttr(el, 'ripple:bind');
     if (!attr || el.type === 'file') return;
-    const property = attr.value;
-    if (!Object.prototype.hasOwnProperty.call(state, property)) return;
+    const { found, value: v } = stateAt(state, attr.value);
+    if (!found) return;
 
-    const v = state[property];
     if (el.type === 'checkbox') {
       el.checked = !!v;
     } else if (el.type === 'radio') {

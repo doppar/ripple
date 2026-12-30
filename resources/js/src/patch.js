@@ -1,16 +1,22 @@
-import { contentRoot } from './dom.js';
+import { contentRoot, findAttr } from './dom.js';
 import { handleEvents } from './events.js';
 import { hydrateBoundFields } from './hydrate.js';
+import { mountRippleRoots } from './listeners.js';
 import { handleRedirect } from './navigate.js';
 import { bindPolls } from './poll.js';
+
+/** Children as the server counts them: it does not see HTML comments. */
+function childrenOf(node) {
+  return Array.from(node.childNodes).filter((child) => child.nodeType !== Node.COMMENT_NODE);
+}
 
 function nodeAt(root, path) {
   if (path === '' || path == null) return root;
   let node = root;
   for (const seg of String(path).split('.')) {
     const i = parseInt(seg, 10);
-    if (!node || !node.childNodes[i]) return null;
-    node = node.childNodes[i];
+    node = node && childrenOf(node)[i];
+    if (!node) return null;
   }
   return node;
 }
@@ -20,19 +26,46 @@ function nodeAt(root, path) {
  * A node that is moved loses focus, so give it back to the control the user was typing in.
  */
 function moveChild(parent, from, to, active) {
-  const kids = Array.from(parent.childNodes);
+  const kids = childrenOf(parent);
   const [node] = kids.splice(from, 1);
   if (!node) return;
 
   const hadFocus = active && node.contains(active);
-  const field = hadFocus && 'selectionStart' in active ? { start: active.selectionStart, end: active.selectionEnd } : null;
+  const selection = hadFocus ? selectionOf(active) : null;
 
   parent.insertBefore(node, kids[to] ?? null);
 
-  if (hadFocus && document.activeElement !== active) {
-    active.focus({ preventScroll: true });
-    if (field && field.start != null) active.setSelectionRange(field.start, field.end);
-  }
+  if (hadFocus && document.activeElement !== active) focusAgain(active, selection);
+}
+
+function selectionOf(el) {
+  return el.selectionStart != null ? { start: el.selectionStart, end: el.selectionEnd } : null;
+}
+
+function focusAgain(el, selection) {
+  el.focus({ preventScroll: true });
+  if (selection) el.setSelectionRange(selection.start, selection.end);
+}
+
+/** Put new markup in place of a node, and keep the control the user is typing in as it is. */
+function replaceNode(node, html, active) {
+  const tmp = document.createElement('template');
+  tmp.innerHTML = html;
+  const next = tmp.content.firstChild || document.createTextNode('');
+  const bound = active && node.contains(active) ? findAttr(active, 'ripple:bind') : null;
+  const selection = bound ? selectionOf(active) : null;
+
+  node.replaceWith(next);
+  if (!bound || next.nodeType !== Node.ELEMENT_NODE) return;
+
+  const control = [next, ...next.querySelectorAll(active.tagName)].find(
+    (el) => el.tagName === active.tagName && el.type === active.type && el.getAttribute(bound.name) === bound.value,
+  );
+  if (!control || control.type === 'file' || control.type === 'radio') return;
+
+  if (control.type === 'checkbox') control.checked = active.checked;
+  else control.value = active.value;
+  focusAgain(control, selection);
 }
 
 export function applyPatches(mount, patches) {
@@ -61,11 +94,7 @@ export function applyPatches(mount, patches) {
         }
         break;
       case 'r':
-        if (target && p.h != null) {
-          const tmp = document.createElement('template');
-          tmp.innerHTML = p.h;
-          target.replaceWith(tmp.content.firstChild || document.createTextNode(''));
-        }
+        if (target && p.h != null) replaceNode(target, p.h, active);
         break;
       case 'x':
         if (target) target.remove();
@@ -78,11 +107,7 @@ export function applyPatches(mount, patches) {
           const tmp = document.createElement('template');
           tmp.innerHTML = p.h;
           const child = tmp.content.firstChild;
-          const at = p.x ?? target.childNodes.length;
-          if (child) {
-            if (at >= target.childNodes.length) target.appendChild(child);
-            else target.insertBefore(child, target.childNodes[at]);
-          }
+          if (child) target.insertBefore(child, childrenOf(target)[p.x] ?? null);
         }
         break;
       default:
@@ -106,9 +131,11 @@ export function applyResponse(root, data, callAction) {
   applyPatches(root, data.d);
   // A patch may have inserted or replaced [ripple:poll] elements; already-bound ones are skipped.
   bindPolls(root);
+  mountRippleRoots(root);
   if (data.s) root.setAttribute('data-ripple-state', JSON.stringify(data.s));
   if (data.f) root.setAttribute('data-ripple-f', data.f);
   if (data.x) root.setAttribute('data-ripple-x', data.x);
+  if (data.b) root.setAttribute('data-ripple-b', data.b);
 
   if (data.e && typeof data.e === 'object' && Object.keys(data.e).length) {
     root.setAttribute('data-ripple-er', JSON.stringify(data.e));
