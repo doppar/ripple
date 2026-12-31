@@ -1,5 +1,13 @@
 # Release Notes
 
+## v4.1.1 - 2026-12-31
+
+### What's Changed
+
+* fix: render cache with closures by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/ripple/pull/17
+
+**Full Changelog**: https://github.com/doppar/ripple/compare/v4.1.0...v4.1.1
+
 ## v4.1.0 - 2026-12-30
 
 ### What's Changed
