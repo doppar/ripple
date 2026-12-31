@@ -178,7 +178,7 @@ export function parseCall(expr) {
     }
     buf += ch;
   }
-  if (buf.trim() !== '' || inner.endsWith(',')) args.push(coerceArg(buf.trim()));
+  args.push(coerceArg(buf.trim()));
 
   return { action: m[1], args };
 }

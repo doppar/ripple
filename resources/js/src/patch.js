@@ -47,11 +47,19 @@ function focusAgain(el, selection) {
   if (selection) el.setSelectionRange(selection.start, selection.end);
 }
 
+/** Read the markup of one node. A shape inside an svg is only drawn when it is read as part of an svg. */
+function parseNode(html, parent) {
+  const tmp = document.createElement('template');
+  const isInside = (name) => parent?.namespaceURI?.endsWith(name);
+  const wrap = parent?.localName === 'foreignObject' ? '' : isInside('/svg') ? 'svg' : isInside('/MathML') ? 'math' : '';
+
+  tmp.innerHTML = wrap ? `<${wrap}>${html}</${wrap}>` : html;
+  return (wrap ? tmp.content.firstChild : tmp.content).firstChild;
+}
+
 /** Put new markup in place of a node, and keep the control the user is typing in as it is. */
 function replaceNode(node, html, active) {
-  const tmp = document.createElement('template');
-  tmp.innerHTML = html;
-  const next = tmp.content.firstChild || document.createTextNode('');
+  const next = parseNode(html, node.parentNode) || document.createTextNode('');
   const bound = active && node.contains(active) ? findAttr(active, 'ripple:bind') : null;
   const selection = bound ? selectionOf(active) : null;
 
@@ -104,9 +112,7 @@ export function applyPatches(mount, patches) {
         break;
       case 'i':
         if (target && p.h != null) {
-          const tmp = document.createElement('template');
-          tmp.innerHTML = p.h;
-          const child = tmp.content.firstChild;
+          const child = parseNode(p.h, target);
           if (child) target.insertBefore(child, childrenOf(target)[p.x] ?? null);
         }
         break;
